@@ -1,4 +1,4 @@
-FROM nextcloud:35.0.3-fpm@sha256:eaf746a8ad73b8eda91704de8d51b68d93aa2e778bcb96ee81df720abd2f076a
+FROM nextcloud:35.0.3-fpm@sha256:7a57204ac80a5fb1bf814e8ecdc7ea532f8ec20dfe6a24889cfd8630a1084d60
 
 # Add SURY PHP repository to get c-client library (libc-client2007e-dev)
 # The c-client library is no longer available in Debian Trixie
@@ -109,7 +109,7 @@ RUN set -ex \
   && apt-get dist-clean
 
 # renovate: datasource=github-releases depName=aptible/supercronic
-ENV SUPERCRONIC_VERSION=v0.2.51
+ENV SUPERCRONIC_VERSION=v0.2.52
 ENV SUPERCRONIC_URL=https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64
 RUN curl -fsSL ${SUPERCRONIC_URL} -o /usr/local/bin/supercronic && \
   chmod +x /usr/local/bin/supercronic
