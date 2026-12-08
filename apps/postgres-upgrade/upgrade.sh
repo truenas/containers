@@ -33,6 +33,58 @@ get_data_size() {
   du -sh "$path" 2>/dev/null | cut -f1
 }
 
+# pg_upgrade looks up the running uid by name, which fails for a uid without a passwd entry
+# in the image (e.g. 568). Give it one through nss_wrapper for the whole run, the same way the
+# upstream entrypoint does for initdb only.
+# Preloaded through a symlink, as docker_init_database_dir unsets an LD_PRELOAD matching
+# */libnss_wrapper.so and deletes the wrapper's passwd files once initdb is done.
+setup_nss_wrapper() {
+  local uid gid
+  uid=$(id -u)
+  gid=$(id -g)
+
+  if getent passwd "$uid" >/dev/null 2>&1; then
+    return 0
+  fi
+
+  local wrapper="" candidate
+  for candidate in /usr/lib/*/libnss_wrapper.so /usr/lib/libnss_wrapper.so; do
+    if [ -s "$candidate" ]; then
+      wrapper="$candidate"
+      break
+    fi
+  done
+  if [ -z "$wrapper" ]; then
+    log "ERROR: uid [$uid] has no passwd entry and libnss_wrapper was not found"
+    return 1
+  fi
+
+  local nss_dir
+  if ! nss_dir=$(mktemp -d); then
+    log "ERROR: Failed to create a directory for nss_wrapper"
+    return 1
+  fi
+
+  if ! cp /etc/passwd "$nss_dir/passwd" || ! cp /etc/group "$nss_dir/group"; then
+    log "ERROR: Failed to prepare passwd/group files for nss_wrapper"
+    return 1
+  fi
+  echo "postgres:x:$uid:$gid:PostgreSQL:$BASE_DIR:/bin/false" >> "$nss_dir/passwd"
+  if ! getent group "$gid" >/dev/null 2>&1; then
+    echo "postgres:x:$gid:" >> "$nss_dir/group"
+  fi
+
+  if ! ln -s "$wrapper" "$nss_dir/nss-wrapper.so"; then
+    log "ERROR: Failed to link [$wrapper] for nss_wrapper"
+    return 1
+  fi
+
+  export NSS_WRAPPER_PASSWD="$nss_dir/passwd"
+  export NSS_WRAPPER_GROUP="$nss_dir/group"
+  export LD_PRELOAD="$nss_dir/nss-wrapper.so"
+  log "No passwd entry for uid [$uid], providing one through nss_wrapper"
+}
+
 # TODO: Remove once postgres 17 is removed from Apps
 resolve_timezone() {
   local tz="$1"
@@ -611,6 +663,8 @@ archive_old_clusters() {
 }
 
 log "Starting entrypoint with migration and upgrade handling"
+
+setup_nss_wrapper || exit 1
 
 if [ -z "$TARGET_VERSION" ]; then
   log "ERROR: TARGET_VERSION is not set"

@@ -27,30 +27,28 @@ RUN apt-get install -y --no-install-recommends \
 
 WORKDIR /tmp
 
-# renovate: datasource=github-releases depName=supervc-stack/VectorChord
-ENV VCHORD_VERSION=1.1.1
+# renovate: datasource=github-releases depName=pgsty/vchord
+ENV VCHORD_VERSION=1.5.0
 
 # Install VectorChord from GitHub releases
-# TODO: Add PostgreSQL 19 once VectorChord publishes postgresql-19-vchord
 RUN set -eux; \
   ARCH=$(dpkg --print-architecture) && \
-  wget -q "https://github.com/supervc-stack/VectorChord/releases/download/${VCHORD_VERSION}/postgresql-17-vchord_${VCHORD_VERSION}-1_${ARCH}.deb" && \
-  wget -q "https://github.com/supervc-stack/VectorChord/releases/download/${VCHORD_VERSION}/postgresql-18-vchord_${VCHORD_VERSION}-1_${ARCH}.deb" && \
-  apt-get install -y --no-install-recommends \
-  "./postgresql-17-vchord_${VCHORD_VERSION}-1_${ARCH}.deb" \
-  "./postgresql-18-vchord_${VCHORD_VERSION}-1_${ARCH}.deb" && \
+  for version in 18 19; do \
+    wget -q "https://github.com/pgsty/vchord/releases/download/${VCHORD_VERSION}/postgresql-${version}-vchord_${VCHORD_VERSION}-1_${ARCH}.deb"; \
+  done && \
+  apt-get install -y --no-install-recommends ./postgresql-*-vchord_*.deb && \
   rm -f ./*.deb
 
 # renovate: datasource=github-releases depName=paradedb/paradedb
 ENV PARADEDB_VERSION=0.28.0
 
 # Install ParadeDB pg_search extension from GitHub releases
-# TODO: Add PostgreSQL 19 once ParadeDB publishes postgresql-19-pg-search
 RUN set -eux; \
   ARCH=$(dpkg --print-architecture) && \
-  wget -q "https://github.com/paradedb/paradedb/releases/download/v${PARADEDB_VERSION}/postgresql-18-pg-search_${PARADEDB_VERSION}-1PARADEDB-trixie_${ARCH}.deb" && \
-  apt-get install -y --no-install-recommends \
-  "./postgresql-18-pg-search_${PARADEDB_VERSION}-1PARADEDB-trixie_${ARCH}.deb" && \
+  for version in 18 19; do \
+    wget -q "https://github.com/paradedb/paradedb/releases/download/v${PARADEDB_VERSION}/postgresql-${version}-pg-search_${PARADEDB_VERSION}-1PARADEDB-trixie_${ARCH}.deb"; \
+  done && \
+  apt-get install -y --no-install-recommends ./postgresql-*-pg-search_*.deb && \
   rm -f ./*.deb
 
 # Ensure listen_addresses is set to '*' for all PostgreSQL versions
