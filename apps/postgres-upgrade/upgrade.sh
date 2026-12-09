@@ -154,36 +154,59 @@ migrate_timezones() {
   log "Timezone migration complete"
 }
 
+# Normalizes a comma/space separated library list: strips quotes and $libdir/, drops
+# duplicates and empty entries, keeps the order. Prints a comma separated list.
+normalize_library_list() {
+  echo "$1" | tr ',' '\n' | \
+    sed -e "s/[\"']//g" -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s|^\$libdir/||" | \
+    awk 'NF && !seen[$0]++' | \
+    paste -sd, -
+}
+
+# Prints the shared_preload_libraries the old cluster sets in its own data directory, if any.
+# postgresql.auto.conf is read last, as it overrides postgresql.conf.
+# Libraries preloaded through a config outside the data directory (e.g. Immich's
+# /etc/postgresql/postgresql.conf) are not visible here and are detected from the errors instead.
+get_old_preload_libraries() {
+  local old_data_dir="$1"
+  local value="" conf line
+  for conf in "$old_data_dir/postgresql.conf" "$old_data_dir/postgresql.auto.conf"; do
+    [ -f "$conf" ] || continue
+    line=$(grep -E "^[[:space:]]*shared_preload_libraries[[:space:]]*=" "$conf" | tail -n 1 || true)
+    [ -n "$line" ] || continue
+    value=$(echo "$line" | sed -E "s/^[^=]*=[[:space:]]*//; s/[[:space:]]*#.*$//")
+  done
+  normalize_library_list "$value"
+}
+
+# Prints the libraries pg_upgrade reported as needing shared_preload_libraries.
+# Some extensions fail before pg_upgrade writes loadable_libraries.txt: VectorChord errors on
+# any query touching a vchordrq index, which pg_upgrade's early relation-info query does.
+# That error only shows in pg_upgrade's stdout and its server/internal logs, so all of them are scanned.
+# Error formats:
+#   could not load library "$libdir/libname": ERROR:  libname must be loaded via shared_preload_libraries
+#   connection failure: ERROR:  libname must be loaded via shared_preload_libraries
 detect_preload_libraries() {
   local new_data_dir="$1"
+  local check_log="$2"
 
-  # Check loadable_libraries.txt for preload requirements
-  local loadable_libs_file
-  loadable_libs_file=$(find "$new_data_dir/pg_upgrade_output.d/" -name "loadable_libraries.txt" -type f 2>/dev/null | head -n 1)
-
-  if [ -z "$loadable_libs_file" ] || [ ! -f "$loadable_libs_file" ]; then
-    return 1
+  local files=()
+  [ -f "$check_log" ] && files+=("$check_log")
+  if [ -d "$new_data_dir/pg_upgrade_output.d" ]; then
+    while IFS= read -r -d '' f; do
+      files+=("$f")
+    done < <(find "$new_data_dir/pg_upgrade_output.d" -type f -print0 2>/dev/null)
   fi
-  up_log "Checking loadable libraries from pg_upgrade output..."
+  [ "${#files[@]}" -gt 0 ] || return 1
 
-  # Extract library names from error messages
-  # Error format: could not load library "libname": ERROR:  libname must be loaded via shared_preload_libraries
-  local libs_to_preload
-  libs_to_preload=$(grep "must be loaded via shared_preload_libraries" "$loadable_libs_file" 2>/dev/null | \
-    sed -n 's/.*could not load library "\([^"]*\)".*/\1/p' | \
-    sed "s|^\$libdir/||" | \
-    sort -u | \
-    tr '\n' ',' | \
-    sed 's/,$//')
+  local libs
+  libs=$(cat "${files[@]}" 2>/dev/null | \
+    grep -oE '[A-Za-z0-9_.$/"-]+ must be loaded via shared_preload_libraries' | \
+    sed 's/ must be loaded via shared_preload_libraries$//' || true)
+  libs=$(normalize_library_list "$(echo "$libs" | paste -sd, -)")
 
-  if [ -z "$libs_to_preload" ]; then
-    up_log "No preload requirements detected"
-    return 1
-  fi
-
-  up_log "Detected libraries requiring shared_preload_libraries: $libs_to_preload"
-  echo "$libs_to_preload"
-  return 0
+  [ -n "$libs" ] || return 1
+  echo "$libs"
 }
 
 run_post_upgrade_tasks() {
@@ -202,18 +225,24 @@ run_post_upgrade_tasks() {
   up_log "Using pg_ctl from [$(which pg_ctl)]"
   docker_temp_server_start postgres
 
-  # Refresh collations in all databases (including template1, but not template0)
-  up_log "Refreshing collations in all databases..."
-  psql --username "$POSTGRES_USER" --dbname postgres --tuples-only --no-align --command "SELECT datname FROM pg_database WHERE datallowconn;" | while read -r dbname; do
-    if [ -n "$dbname" ]; then
-      up_log "Refreshing collations in database [$dbname]"
-      if psql --username "$POSTGRES_USER" --dbname "$dbname" --command "ALTER DATABASE \"$dbname\" REFRESH COLLATION VERSION;"; then
-        up_log "Successfully refreshed collations in [$dbname]"
+  # pg_upgrade keeps each database's datcollversion from the old cluster, and it is left as is.
+  # A collation change is a property of the image that runs the database, not of the upgrade:
+  # refreshing here would stamp this image's glibc version, which is wrong whenever the runtime
+  # image uses a different glibc (e.g. Immich on bookworm), and refreshing without a REINDEX
+  # only hides the warning about indexes that may be out of order.
+  # A mismatch is only reported, for reference.
+  up_log "Checking collation versions (upgrade image glibc [$(ldd --version 2>/dev/null | head -n 1 | awk '{print $NF}')])..."
+  psql --username "$POSTGRES_USER" --dbname postgres --tuples-only --no-align --field-separator='|' --command \
+    "SELECT datname, coalesce(datcollversion, ''), coalesce(pg_database_collation_actual_version(oid), '') FROM pg_database WHERE datallowconn;" |
+    while IFS='|' read -r dbname recorded actual; do
+      [ -n "$dbname" ] || continue
+      if [ "$recorded" = "$actual" ]; then
+        up_log "Database [$dbname] collation version [$recorded] matches this image"
       else
-        up_log "WARNING: Failed to refresh collations in [$dbname]"
+        up_log "NOTE: Database [$dbname] keeps collation version [$recorded] from the old cluster (this image provides [$actual])"
+        up_log "      Expected when the database runs on a different glibc than this image, nothing was changed."
       fi
-    fi
-  done
+    done
 
   # Run each SQL file if any were generated
   if [ -n "$sql_files" ]; then
@@ -491,26 +520,56 @@ perform_upgrade() {
     --copy-file-range
   )
 
-  # Compatibility check - run once to detect loadable libraries
-  up_log "Running initial compatibility check..."
-  local check_failed=false
-  local pg_upgrade_opts=""
-
-  if ! "${pg_upgrade_base_cmd[@]}" --check; then
-    check_failed=true
-
-    # Try to detect preload libraries and retry
-    local libs_to_preload
-    if libs_to_preload=$(detect_preload_libraries "$staged_data_dir"); then
-      up_log "Retrying compatibility check with shared_preload_libraries options..."
-      pg_upgrade_opts="-c shared_preload_libraries='$libs_to_preload'"
-
-      if "${pg_upgrade_base_cmd[@]}" --check --old-options "$pg_upgrade_opts" --new-options "$pg_upgrade_opts"; then
-        check_failed=false
-        up_log "Compatibility check passed after retry"
-      fi
-    fi
+  # Compatibility check
+  # Libraries that must be preloaded are detected from the errors and the check is retried,
+  # as fixing one can reveal the next. PG_UPGRADE_PRELOAD_LIBRARIES seeds the list for cases
+  # detection does not cover.
+  # Passing shared_preload_libraries overrides the old cluster's own setting, so that is merged in.
+  local old_preload_libs
+  old_preload_libs=$(get_old_preload_libraries "$old_data_dir")
+  local preload_libs
+  preload_libs=$(normalize_library_list "${PG_UPGRADE_PRELOAD_LIBRARIES:-}")
+  if [ -n "$preload_libs" ]; then
+    up_log "Preloading libraries from PG_UPGRADE_PRELOAD_LIBRARIES: [$preload_libs]"
+    preload_libs=$(normalize_library_list "$old_preload_libs,$preload_libs")
   fi
+
+  local check_log="/tmp/pg_upgrade_check.log"
+  local check_failed=true
+  local pg_upgrade_opts=""
+  local attempt max_attempts=5
+  for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+    local check_cmd=("${pg_upgrade_base_cmd[@]}" --check)
+    pg_upgrade_opts=""
+    if [ -n "$preload_libs" ]; then
+      pg_upgrade_opts="-c shared_preload_libraries='$preload_libs'"
+      check_cmd+=(--old-options "$pg_upgrade_opts" --new-options "$pg_upgrade_opts")
+      up_log "Running compatibility check (attempt $attempt) with shared_preload_libraries [$preload_libs]..."
+    else
+      up_log "Running compatibility check (attempt $attempt)..."
+    fi
+
+    if "${check_cmd[@]}" 2>&1 | tee "$check_log"; then
+      check_failed=false
+      break
+    fi
+
+    local detected_libs
+    if ! detected_libs=$(detect_preload_libraries "$staged_data_dir" "$check_log"); then
+      up_log "No shared_preload_libraries requirements detected in the check output"
+      break
+    fi
+
+    local merged_libs
+    merged_libs=$(normalize_library_list "$old_preload_libs,$preload_libs,$detected_libs")
+    if [ "$merged_libs" = "$preload_libs" ]; then
+      up_log "Detected libraries [$detected_libs] are already preloaded, not retrying"
+      break
+    fi
+    up_log "Detected libraries requiring shared_preload_libraries: [$detected_libs]"
+    preload_libs="$merged_libs"
+  done
+  rm -f "$check_log"
 
   # Handle final check result
   if [ "$check_failed" = true ]; then
