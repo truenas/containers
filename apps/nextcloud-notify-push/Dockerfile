@@ -4,7 +4,7 @@ SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # hadolint ignore=DL3018
 RUN apk add --no-cache ca-certificates curl
 # renovate: datasource=github-releases depName=nextcloud/notify_push
-ENV NOTIFY_PUSH_VERSION=1.4.2
+ENV NOTIFY_PUSH_VERSION=1.5.0
 
 RUN set -ex; \
 	arch="x86_64"; \
