@@ -40,7 +40,7 @@ RUN set -eux; \
   rm -f ./*.deb
 
 # renovate: datasource=github-releases depName=paradedb/paradedb
-ENV PARADEDB_VERSION=0.28.0
+ENV PARADEDB_VERSION=0.28.4
 
 # Install ParadeDB pg_search extension from GitHub releases
 RUN set -eux; \
