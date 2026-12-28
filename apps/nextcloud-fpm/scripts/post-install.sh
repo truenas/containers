@@ -130,7 +130,7 @@ fi
 
 echo ''
 # Configure access to local remote servers. Not specific to the document servers,
-# other apps need it too, eg user_oidc when the provider resolves to a private IP.
+# other apps need it too, e.g. user_oidc when the provider resolves to a private IP.
 if [ "${IX_ALLOW_LOCAL_REMOTE_SERVERS:-"false"}" = "true" ] ||
   [ "${IX_ONLYOFFICE:-"false"}" = "true" ] ||
   [ "${IX_COLLABORA:-"false"}" = "true" ]; then
