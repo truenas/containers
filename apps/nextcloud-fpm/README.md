@@ -4,13 +4,14 @@
 
 ### General
 
-| Variable                      | Description                            |  App(s)  |          Config Key(s)          |  Default   |   Example   |
-| ----------------------------- | -------------------------------------- | :------: | :-----------------------------: | :--------: | :---------: |
-| `IX_RUN_OPTIMIZE`             | Runs optimize/repair/migration scripts |          |                                 |   `true`   |   `false`   |
-| `IX_MAINTENANCE_WINDOW_START` | Sets the maintenance window start      |          |                                 |   `100`    |     `1`     |
-| `IX_DEFAULT_PHONE_REGION`     | Default phone region                   | `system` |     `default_phone_region`      |    `GR`    |    `US`     |
-| `IX_SHARED_FOLDER_NAME`       | Name of shared folder                  | `system` |         `share_folder`          |    `/`     |  `Shared`   |
-| `IX_MAX_CHUNKSIZE`            | Maximum chunk size (bytes)             | `system` | `files.chunked_upload.max_size` | `10485760` | `104857600` |
+| Variable                        | Description                                                                     |  App(s)  |          Config Key(s)          |  Default   |   Example   |
+| ------------------------------- | ------------------------------------------------------------------------------- | :------: | :-----------------------------: | :--------: | :---------: |
+| `IX_RUN_OPTIMIZE`               | Runs optimize/repair/migration scripts                                          |          |                                 |   `true`   |   `false`   |
+| `IX_MAINTENANCE_WINDOW_START`   | Sets the maintenance window start                                               |          |                                 |   `100`    |     `1`     |
+| `IX_DEFAULT_PHONE_REGION`       | Default phone region                                                            | `system` |     `default_phone_region`      |    `GR`    |    `US`     |
+| `IX_SHARED_FOLDER_NAME`         | Name of shared folder                                                           | `system` |         `share_folder`          |    `/`     |  `Shared`   |
+| `IX_MAX_CHUNKSIZE`              | Maximum chunk size (bytes)                                                      | `system` | `files.chunked_upload.max_size` | `10485760` | `104857600` |
+| `IX_ALLOW_LOCAL_REMOTE_SERVERS` | Allow requests to local addresses (always allowed with Collabora or OnlyOffice) | `system` |  `allow_local_remote_servers`   |  `false`   |   `true`    |
 
 ### Logging
 
