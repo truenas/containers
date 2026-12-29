@@ -5,7 +5,9 @@ set -euo pipefail
 #
 # A new major only opens data with a recent enough featureCompatibilityVersion (FCV), and MongoDB
 # never raises the FCV on its own. The new server cannot do it either, as it refuses to start.
-# So the FCV is raised here, with the last release of the previous major.
+# So the FCV is raised here, with an older release that can still open the data:
+#   8.x -> 9: 8.3 raises it to 8.3
+#   7   -> 8 or 9: 8.0 raises it to 8.0, which both 8.3 and 9 can open
 
 DATA_DIR="/data/db"
 # Only reachable from inside this container
@@ -69,24 +71,25 @@ if [ -n "$last_version" ]; then
   fi
 fi
 
-server_version=$(mongod --version | sed -n 's/^db version v//p')
-server_major="${server_version%%.*}"
+case "${last_major:-unknown}-$TARGET_VERSION" in
+  7-8 | 7-9)
+    server_bin="mongod-8.0"
+    ;;
+  8-9 | unknown-9)
+    server_bin="mongod-8.3"
+    ;;
+  unknown-*)
+    log "Cannot tell if the data needs an upgrade to MongoDB [$TARGET_VERSION], leaving it as is"
+    exit 0
+    ;;
+  *)
+    log "ERROR: Upgrading from MongoDB [$last_major] to [$TARGET_VERSION] is not supported"
+    exit 1
+    ;;
+esac
+
+server_version=$("$server_bin" --version | sed -n 's/^db version v//p')
 server_fcv=$(cut -d. -f1,2 <<< "$server_version")
-
-if [ -z "$last_version" ] && [ "$TARGET_VERSION" -le "$server_major" ]; then
-  log "This image does not handle upgrades to MongoDB [$TARGET_VERSION], leaving the data as is"
-  exit 0
-fi
-
-if [ "$TARGET_VERSION" -ne $((server_major + 1)) ]; then
-  log "ERROR: This image only handles upgrades from MongoDB [$server_major] to [$((server_major + 1))]"
-  exit 1
-fi
-
-if [ -n "$last_version" ] && [ "$last_major" -ne "$server_major" ]; then
-  log "ERROR: Upgrading from MongoDB [$last_major] to [$TARGET_VERSION] is not supported"
-  exit 1
-fi
 
 if [ ! -w "$DATA_DIR" ]; then
   log "ERROR: [$DATA_DIR] is not writable by [$(id -u):$(id -g)]"
@@ -101,7 +104,7 @@ export HOME="$work_dir"
 log "Starting a temporary MongoDB [$server_version]"
 # Runs without auth, but only listens on localhost.
 # Metrics are off, so that the data still counts as not upgraded if this gets interrupted.
-mongod \
+"$server_bin" \
   --dbpath "$DATA_DIR" \
   --bind_ip 127.0.0.1 \
   --port "$PORT" \
