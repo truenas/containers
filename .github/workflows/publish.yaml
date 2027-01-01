@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Run Hadolint
-        uses: reviewdog/action-hadolint@bebc46c4913984a56206be1a127c37470bc54b75 # v1.59.0
+        uses: reviewdog/action-hadolint@c7549a1ff4975c860733a07f160dd4024284d651 # v1.60.0
         continue-on-error: true
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
